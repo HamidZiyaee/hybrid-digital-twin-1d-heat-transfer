@@ -24,6 +24,13 @@ from src.train_model import build_features, train_residual_model, evaluate_predi
 from src.simulate_physics import heat_input
 from src.visualize_results import plot_hybrid_vs_physics
 from src.train_model import time_series_split
+from src.llm_explainer import (
+    generate_anomaly_report,
+    save_report_markdown,
+)
+from src.llm_explainer import build_anomaly_summary  # <-- Key fix
+
+
 
 def main():
     print("Hello from 4-hybrid-digital-twin-1d-heat-transfer!")
@@ -69,7 +76,7 @@ def main():
         upper,
         title="Anomaly Detection - Process Fault",
     )
-  
+
     # Build features
     X_normal = build_features(sol.t, sol.y[2], heat_input)
     y_normal = res_normal
@@ -88,7 +95,7 @@ def main():
     hybrid_train = sol.y[2][:len(X_train)] + residual_pred_train
     hybrid_test = sol.y[2][len(X_train):] + residual_pred_test
 
-        # Physics-only
+    # Physics-only
     physics_train = sol.y[2][:len(X_train)]
     physics_test = sol.y[2][len(X_train):]
 
@@ -111,6 +118,40 @@ def main():
         hybrid_test,
         title="Node 3 - Measured vs Physics vs Hybrid (Test)"
     )
+
+    # Build summaries FIRST (deterministic, no LLM here)
+    summary_drift = build_anomaly_summary(
+        node_name="T3",
+        time=sol.t,
+        measured=drifted_data["T3_meas"],
+        predicted=sol.y[2],
+        residual=res_drift,
+        flags=flags_drift,
+    )
+
+    summary_process = build_anomaly_summary(
+        node_name="T3",
+        time=t_faulted,
+        measured=fault_meas["T3_meas"],
+        predicted=baseline_node3_interp,
+        residual=res_process,
+        flags=flags_process,
+    )
+
+    print("\n=== Drift Summary ===")
+    print(summary_drift)
+
+    print("\n=== Process Summary ===")
+    print(summary_process)
+
+    # Now LLM step only takes the summary!
+    report_drift = generate_anomaly_report(summary_drift)
+    print(report_drift)
+    save_report_markdown(report_drift, "reports/drift_report.md")
+
+    report_process = generate_anomaly_report(summary_process)
+    print(report_process)
+    save_report_markdown(report_process, "reports/process_fault_report.md")
 
     return {
         "drift_anomalies": int(flags_drift.sum()),
